@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>NEON CITY · 도시 안으로</title>
+<!-- Recipe reproduced; bait removed:
+     Lenis/GSAP -> vanilla scroll lerp + progress (native scroll intact).
+     Audio = Web Audio API SYNTHESIS (zero files), toggled via AudioContext.suspend()/resume() — no library.
+     Audio is OFF by default and only starts on a user click (autoplay policy + courtesy).
+     Section accent swap via one CSS custom property, exactly as the recipe says. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--accent:#ff2d55;}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow-x:hidden;background:#06070e}
+body{min-height:300vh;color:#fff;font-family:'Space Mono',monospace}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;z-index:1;display:block}
+.scan{position:fixed;inset:0;z-index:2;pointer-events:none;opacity:.5;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,.18) 3px)}
+.vig{position:fixed;inset:0;z-index:2;pointer-events:none;
+  background:radial-gradient(ellipse 100% 80% at 50% 55%,transparent 45%,rgba(6,7,14,.7) 88%,rgba(6,7,14,.97) 100%)}
+
+.nav{position:fixed;top:0;left:0;right:0;z-index:6;display:flex;justify-content:space-between;align-items:center;
+  padding:20px clamp(18px,4vw,42px)}
+.brand{font-weight:700;letter-spacing:.24em;font-size:14px;color:#fff}
+.brand b{color:var(--accent);transition:color .6s}
+.nright{display:flex;gap:18px;align-items:center}
+.btn{pointer-events:auto;cursor:pointer;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.04);
+  color:#fff;font-family:'Space Mono',monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+  padding:9px 16px;border-radius:6px;transition:.3s}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.audio b{color:var(--accent)}
+
+.hero{position:fixed;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:0 7vw;pointer-events:none}
+.kick{font-size:12px;letter-spacing:.5em;text-transform:uppercase;color:var(--accent);margin-bottom:24px;transition:color .6s;
+  text-shadow:0 0 20px var(--accent)}
+h1{font-family:'Black Han Sans',sans-serif;font-weight:400;font-size:clamp(54px,14vw,184px);line-height:.88;
+  text-shadow:0 0 40px rgba(0,0,0,.6)}
+h1 .en{display:block;font-family:'Space Mono',monospace;font-weight:700;font-size:clamp(12px,2vw,17px);
+  letter-spacing:.62em;color:var(--accent);margin-top:16px;transition:color .6s;text-shadow:0 0 16px var(--accent)}
+.sub{margin-top:28px;font-size:clamp(13px,1.6vw,15px);color:rgba(220,228,255,.78);max-width:36ch;line-height:1.7}
+.cta{pointer-events:auto;margin-top:38px;display:inline-flex;gap:12px;padding:15px 32px;border-radius:8px;
+  border:1px solid var(--accent);background:rgba(255,255,255,.03);color:#fff;font-weight:700;font-size:12px;
+  letter-spacing:.2em;text-transform:uppercase;text-decoration:none;transition:.35s;
+  box-shadow:0 0 30px -8px var(--accent)}
+.cta:hover{background:var(--accent);color:#06070e}
+.cue{position:fixed;left:0;right:0;bottom:28px;z-index:6;text-align:center;font-size:11px;letter-spacing:.34em;
+  text-transform:uppercase;color:rgba(180,200,255,.5);animation:b 2.6s ease-in-out infinite}
+@keyframes b{0%,100%{opacity:.3}50%{opacity:.85}}
+.hud{position:fixed;z-index:6;font-size:10px;letter-spacing:.3em;text-transform:uppercase;color:rgba(170,190,255,.45)}
+.hud.bl{left:clamp(18px,4vw,42px);bottom:24px}.hud.br{right:clamp(18px,4vw,42px);bottom:24px;text-align:right;opacity:.75}
+@media(prefers-reduced-motion:reduce){.cue{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="scan"></div><div class="vig"></div>
+
+<nav class="nav">
+  <div class="brand">NEON<b>CITY</b></div>
+  <div class="nright">
+    <button class="btn audio" id="audio">SOUND <b>OFF</b></button>
+    <button class="btn">Sign up</button>
+  </div>
+</nav>
+
+<div class="hero">
+  <div class="kick" id="kick">System Online · 강림</div>
+  <h1>도시 안으로<span class="en">N E O N&nbsp;&nbsp;C I T Y</span></h1>
+  <p class="sub">가입하기 전에, 당신은 이미 제품 안에 들어와 있습니다. 스크롤해 도시를 통과하세요.</p>
+  <a class="cta" href="#">무료로 진입 &nbsp;→</a>
+</div>
+<div class="hud bl">PURE WEBGL · ZERO VIDEO</div>
+<div class="hud br">WEB AUDIO · SYNTHESIZED</div>
+<div class="cue">Scroll to fly through ↓</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+  const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const canvas=document.getElementById('gl');
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+  const DPR=Math.min(devicePixelRatio||1,1.6); renderer.setPixelRatio(DPR);
+  renderer.setClearColor(0x06070e,1);
+
+  const scene=new THREE.Scene();
+  scene.fog=new THREE.Fog(0x06070e,22,150);
+  const camera=new THREE.PerspectiveCamera(62,1,0.1,400); camera.position.set(0,3,14);
+  const city=new THREE.Group(); scene.add(city);
+
+  // ---- build the cyberpunk skyline (instanced boxes) + neon windows ----
+  const builds=[];                       // {x,y,z,w,h,d}
+  const GAP=3.4, ZN=reduce?40:80;
+  for(let i=0;i<ZN;i++){
+    const z=10 - i*4.3;
+    for(const side of [-1,1]){
+      const lanes=1+Math.floor(Math.random()*2);
+      for(let l=0;l<lanes;l++){
+        const w=2.2+Math.random()*3.2, d=2.2+Math.random()*3.2, h=4+Math.random()*Math.random()*40;
+        const x=side*(GAP + l*(3.6+Math.random()*2.2) + Math.random()*1.2);
+        builds.push({x,y:h/2,z:z+(Math.random()*2-1)*1.6,w,h,d});
+      }
+    }
+  }
+  // instanced dark building bodies
+  const geo=new THREE.BoxGeometry(1,1,1);
+  const mat=new THREE.MeshBasicMaterial({color:0x0a0c16});
+  const inst=new THREE.InstancedMesh(geo,mat,builds.length);
+  const dummy=new THREE.Object3D();
+  builds.forEach((b,i)=>{dummy.position.set(b.x,b.y,b.z);dummy.scale.set(b.w,b.h,b.d);dummy.updateMatrix();inst.setMatrixAt(i,dummy.matrix);});
+  inst.instanceMatrix.needsUpdate=true; city.add(inst);
+
+  // neon window lights on street-facing faces (additive points)
+  function radial(cols){const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
+    const g=x.createRadialGradient(32,32,0,32,32,32);cols.forEach(s=>g.addColorStop(s[0],s[1]));
+    x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c);}
+  const winTex=radial([[0,'rgba(255,255,255,1)'],[.4,'rgba(255,255,255,.6)'],[1,'rgba(255,255,255,0)']]);
+  const wpos=[], wpick=[], wsz=[];
+  builds.forEach(b=>{
+    const rows=Math.max(2,Math.floor(b.h/2.2)), cols=Math.max(1,Math.floor(b.w/1.4));
+    const faceX=b.x>0?b.x-b.w/2:b.x+b.w/2;     // street-facing face
+    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+      if(Math.random()<0.42)continue;
+      const yy=(r+0.5)/rows*b.h, zz=b.z+(-(b.d/2))+ (c+0.5)/cols*b.d*0.9 + (Math.random()*0.4);
+      wpos.push(faceX, yy, zz); wpick.push(Math.random()<0.5?0:1); wsz.push(0.6+Math.random()*1.4);
+    }
+  });
+  const NW=wpick.length;
+  const wg=new THREE.BufferGeometry();
+  wg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(wpos),3));
+  wg.setAttribute('aPick',new THREE.BufferAttribute(new Float32Array(wpick),1));
+  wg.setAttribute('aSize',new THREE.BufferAttribute(new Float32Array(wsz),1));
+  const wmat=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:true,
+    uniforms:{tex:{value:winTex},scale:{value:innerHeight*DPR},
+      colA:{value:new THREE.Color(0xff2d55)},colB:{value:new THREE.Color(0x2d9bff)},
+      fogColor:{value:scene.fog.color},fogNear:{value:scene.fog.near},fogFar:{value:scene.fog.far}},
+    vertexShader:`attribute float aPick;attribute float aSize;uniform float scale;varying float vP;varying float vFog;
+      void main(){vP=aPick;vec4 mv=modelViewMatrix*vec4(position,1.0);
+        gl_PointSize=aSize*scale/(-mv.z);vFog=-mv.z;gl_Position=projectionMatrix*mv;}`,
+    fragmentShader:`uniform sampler2D tex;uniform vec3 colA,colB,fogColor;uniform float fogNear,fogFar;
+      varying float vP;varying float vFog;
+      void main(){vec4 t=texture2D(tex,gl_PointCoord);vec3 c=mix(colA,colB,vP);
+        float f=smoothstep(fogNear,fogFar,vFog);
+        gl_FragColor=vec4(mix(c,fogColor,f),t.a*(1.0-f*0.7));}`
+  });
+  city.add(new THREE.Points(wg,wmat));
+
+  // ground glow plane (subtle)
+  const gmat=new THREE.MeshBasicMaterial({color:0x0a0e1c}); 
+  const ground=new THREE.Mesh(new THREE.PlaneGeometry(400,400),gmat); ground.rotation.x=-Math.PI/2; ground.position.y=0; city.add(ground);
+
+  function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+    wmat.uniforms.scale.value=h*DPR;}
+  addEventListener('resize',resize); resize();
+
+  // ---- accent swap per section (one CSS custom property + neon uniforms) ----
+  const RED=new THREE.Color(0xff2d55), BLUE=new THREE.Color(0x2d9bff);
+  function setAccent(p){
+    const blue=(Math.sin(p*Math.PI*3)*0.5+0.5);   // alternates red/blue down the city
+    const css=new THREE.Color().copy(RED).lerp(BLUE,blue);
+    document.body.style.setProperty('--accent','#'+css.getHexString());
+    wmat.uniforms.colA.value.copy(RED).lerp(BLUE,blue*0.4);
+    wmat.uniforms.colB.value.copy(BLUE).lerp(RED,(1.0-blue)*0.4);
+  }
+
+  // ---- WEB AUDIO: synthesized ambient, toggled via suspend()/resume() ----
+  let actx=null, master=null, filt=null, on=false;
+  const aBtn=document.getElementById('audio');
+  function initAudio(){
+    actx=new (window.AudioContext||window.webkitAudioContext)();
+    master=actx.createGain(); master.gain.value=0; master.connect(actx.destination);
+    filt=actx.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=380; filt.Q.value=7; filt.connect(master);
+    [55,55.4,82.5,110].forEach((f,i)=>{const o=actx.createOscillator();o.type=i<2?'sawtooth':'sine';
+      o.frequency.value=f;const g=actx.createGain();g.gain.value=i<2?0.45:0.28;o.connect(g);g.connect(filt);o.start();});
+    const lfo=actx.createOscillator();lfo.frequency.value=0.06;const lg=actx.createGain();lg.gain.value=160;
+    lfo.connect(lg);lg.connect(filt.frequency);lfo.start();
+  }
+  aBtn.onclick=()=>{
+    if(!actx) initAudio();
+    if(!on){ actx.resume(); master.gain.setTargetAtTime(0.12,actx.currentTime,0.6); on=true; aBtn.innerHTML='SOUND <b>ON</b>'; }
+    else { master.gain.setTargetAtTime(0.0001,actx.currentTime,0.3); setTimeout(()=>actx&&actx.suspend(),420); on=false; aBtn.innerHTML='SOUND <b>OFF</b>'; }
+  };
+
+  // ---- scroll (vanilla smooth) + mouse-reactive city ----
+  const targetP=()=>{const m=document.body.offsetHeight-innerHeight;return Math.min(1,Math.max(0,scrollY/Math.max(1,m)));};
+  let smooth=0, mx=0,my=0,tmx=0,tmy=0, t0=performance.now();
+  addEventListener('pointermove',e=>{tmx=e.clientX/innerWidth*2-1;tmy=e.clientY/innerHeight*2-1;},{passive:true});
+
+  function frame(){
+    const t=(performance.now()-t0)*0.001;
+    smooth+=(targetP()-smooth)*0.07;
+    mx+=(tmx-mx)*0.05; my+=(tmy-my)*0.05;
+    setAccent(smooth);
+
+    // camera flies down the avenue
+    camera.position.z = 14 - smooth*300;
+    camera.position.y = 3 + smooth*2.0;
+    camera.position.x = Math.sin(t*0.2)*0.5;
+    camera.lookAt(mx*6, 4+my*2, camera.position.z-22);
+    // whole city reacts to cursor
+    city.rotation.y = mx*0.05; city.rotation.x = my*0.02;
+
+    // audio intensity follows descent
+    if(actx && on && filt) filt.frequency.setTargetAtTime(360+smooth*1500, actx.currentTime, 0.3);
+
+    renderer.render(scene,camera);
+    if(!reduce) requestAnimationFrame(frame);
+  }
+  setAccent(0);
+  if(!reduce) requestAnimationFrame(frame); else renderer.render(scene,camera);
+})();
+</script>
+</body>
+</html>
